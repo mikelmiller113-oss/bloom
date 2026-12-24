@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AMOUR · 手势能量球</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#08070d;color:#ffe5f1;font-family:system-ui,sans-serif;overflow:hidden}#stage{position:fixed;inset:0;width:100%;height:100%;touch-action:none}header{position:fixed;top:24px;left:28px;right:28px;display:flex;justify-content:space-between;gap:20px;pointer-events:none}header b{letter-spacing:.2em;color:#ff5dae;font-size:12px}#status{color:#c998ae;font-size:12px}#intro{position:fixed;left:6vw;top:28%;max-width:340px;padding:24px;background:linear-gradient(90deg,#08070de8,transparent);pointer-events:none}h1{font-size:54px;line-height:1.2;font-weight:500}h1 span{color:#ff5dae}p,small{color:#b996a8;line-height:1.8}button{background:#231019;color:#ffb0d9;border:1px solid #ff4ca280;border-radius:5px;padding:11px 16px;cursor:pointer}button:hover{border-color:#ffb0d9}button:disabled{opacity:.5}nav{position:fixed;bottom:24px;right:24px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}footer{position:fixed;bottom:28px;left:28px;font-size:11px;color:#aa8899;pointer-events:none;line-height:1.8}#debug{position:fixed;right:24px;top:60px;background:#160916ed;border:1px solid #ff4ca260;padding:10px;border-radius:6px}#preview{width:240px;height:180px}pre{font-size:11px;line-height:1.5;white-space:pre-wrap;max-width:280px}[hidden]{display:none!important}#error{position:fixed;left:24px;top:75px;max-width:600px;color:#ffe0b3;background:#241720;padding:12px;font-size:13px} @media(max-width:650px){header{left:15px;right:15px}h1{font-size:40px}#intro{top:20%;left:3vw;max-width:280px}footer{bottom:120px;left:16px}nav{left:16px;right:16px}#preview{width:180px;height:135px}}
+</style>
+<style>
+/* Keep the opening instructions clear of the blossom. */
+#intro{left:28px;top:72px;max-width:248px;padding:16px;background:linear-gradient(90deg,#08070da0,transparent)}
+#intro h1{font-size:32px;line-height:1.3;margin:12px 0 18px}#intro p{font-size:13px}#intro small{font-size:11px}
+@media(max-width:650px){#intro{left:16px;top:64px;max-width:210px;padding:8px}#intro h1{font-size:26px;margin:8px 0}#intro p{font-size:12px}}
+@media(max-width:650px){#intro{right:16px;max-width:none}#intro h1{font-size:23px}#intro h1 br,#intro p br{display:none}#intro p{margin:8px 0;line-height:1.6}#intro>small:last-child{display:block;font-size:9px;line-height:1.5}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.178.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.178.0/examples/jsm/"}}</script>
+</head><body>
+<canvas id="stage"></canvas><header><b>◉ AMOUR FIELD</b><span id="status">正在加载渲染器…</span></header>
+<section id="intro"><small>BIO-DIGITAL INTERACTION</small><h1>让花盛开于<br><span>粉色星海。</span></h1><p>移动、捏合、张开双手。<br>比耶手势控制牡丹旋转。</p><small>摄像头仅在本地处理，不录制、不上传。<br>支持直接打开 HTML；加载资源需要联网。</small></section>
+<nav><button id="camera" disabled>Enable Camera</button><button id="stop" hidden>关闭摄像头</button><button id="bloomPreview" title="预览星尘绽放与回聚，不开启摄像头">绽放预览</button><button id="debugButton">Debug</button><button id="test">运行自检</button></nav>
+<footer>捏合 → 抓取 · 握拳 → 聚拢成花 · 张掌 → 排斥<br>比耶：左侧逆时针 / 右侧顺时针 · 双手 → 能量场<br>备用：鼠标移动 / 按住拖动 / 滚轮调深度</footer>
+<aside id="debug" hidden><canvas id="preview" width="320" height="240"></canvas><pre id="stats"></pre><pre id="tests"></pre></aside><div id="error" hidden></div><video id="video" autoplay muted playsinline hidden></video>
+<script>
+window.reportError=function(message){const box=document.getElementById('error');box.hidden=false;box.textContent=message;};
+window.addEventListener('error',e=>window.reportError('运行错误：'+e.message));
+window.addEventListener('unhandledrejection',e=>window.reportError('加载或运行失败：'+(e.reason?.message||e.reason)));
+setTimeout(()=>{if(!window.appReady)window.reportError('渲染库尚未加载。请连接网络后刷新；本文件可用 Edge 或 Chrome 直接打开。请检查网络能否访问 cdn.jsdelivr.net。');},20000);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+const $=id=>document.getElementById(id), V=()=>new THREE.Vector3(), clamp=THREE.MathUtils.clamp, mix=THREE.MathUtils.lerp;
+const ease=(dt,s=16)=>1-Math.exp(-dt*s), mobile=matchMedia('(pointer:coarse)').matches;
+const renderer=new THREE.WebGLRenderer({canvas:$('stage'),antialias:false,powerPreference:'high-performance'});
+let renderPixelRatio=Math.min(devicePixelRatio,mobile?1.2:1.4);
+renderer.setClearColor('#010102');renderer.setPixelRatio(renderPixelRatio);renderer.setSize(innerWidth,innerHeight);
+const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(46,innerWidth/innerHeight,.1,50);camera.position.z=Math.max(5.6,4.4/camera.aspect);
+const composer=new EffectComposer(renderer);composer.addPass(new RenderPass(scene,camera));
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.42,.48,1.08);composer.addPass(bloom);composer.addPass(new OutputPass());
+const count=mobile?32000:100000, geometry=new THREE.BufferGeometry(), pos=new Float32Array(count*3),seed=new Float32Array(count),size=new Float32Array(count),kind=new Float32Array(count),normals=new Float32Array(count*3),detail=new Float32Array(count*3);
+let heartCount=Math.floor(count*.52), ringCount=Math.floor(count*.24),leafCount=Math.floor(count*.13);
+const stamenCount=mobile?420:1100,receptacleCount=mobile?1800:5000,petalCount=heartCount-stamenCount-receptacleCount;
+// Area-balanced, low-discrepancy samples fill broad outer petals without noisy clumps.
+const PETALS_PER_LAYER=[5,6,8,9],petalBands=[],petalCDF=[0];let areaTotal=0;
+for(let layer=0;layer<4;layer++){const area=PETALS_PER_LAYER[layer]*(.46+layer*.22)*(.18+layer*.085);petalBands.push({area,layer,start:0,end:0});areaTotal+=area;}
+let bandEnd=0;for(const band of petalBands){band.start=bandEnd;bandEnd+=band.area/areaTotal*petalCount;band.end=Math.round(bandEnd);}
+petalBands[3].end=petalCount;
+for(let j=1;j<=256;j++)petalCDF.push(petalCDF[j-1]+Math.pow(Math.sin(Math.PI*(j-.5)/256),.55));
+const cdfTotal=petalCDF[256];for(let j=0;j<=256;j++)petalCDF[j]/=cdfTotal;
+function petalSampleU(q){let lo=0,hi=256;while(hi-lo>1){const mid=(lo+hi)>>1;if(petalCDF[mid]<q)lo=mid;else hi=mid;}return (lo+(q-petalCDF[lo])/(petalCDF[hi]-petalCDF[lo]))/256;}
+function petalSurface(layer,petal,u,v){
+  // Reference peony: broad overlapping fans, gently cupped sides and soft ruffles.
+  const phase=petal*2.3+layer*.9;
+  const theta=petal*Math.PI*2/PETALS_PER_LAYER[layer]+layer*.43+.035*Math.sin(phase);
+  const reach=(.46+layer*.22)*(1.+.065*Math.sin(phase));
+  const scallop=(.027*Math.cos(v*8.+phase)+.012*Math.sin(v*17.+phase))*Math.pow(u,6);
+  const radius=.025+layer*.18+u*reach*(1.-.10*v*v)+scallop;
+  const width=Math.pow(u,.43)*Math.pow(Math.sin(Math.PI*(.04+.73*u)),.58)*(.18+layer*.085)*1.18;
+  const tangent=v*width+.018*Math.sin(phase)*Math.sin(Math.PI*u);
+  const bowl=.72*(1.-Math.pow(radius/1.65,1.45));
+  const cup=.16*v*v*Math.sin(Math.PI*u);
+  const ridge=.13*Math.cos(v*Math.PI*.75)*Math.sin(Math.PI*u);
+  const lip=.035*Math.cos(v*8.+phase)*Math.pow(u,5)+.012*Math.sin(v*17.+u*5.+phase)*u*u;
+  const arch=(.12+(3-layer)*.025)*Math.sin(Math.PI*u);
+  const z=.04+(3-layer)*.09+bowl+arch+ridge+cup+lip+.035*Math.pow(u,4);
+  return new THREE.Vector3(Math.cos(theta)*radius-Math.sin(theta)*tangent,Math.sin(theta)*radius+Math.cos(theta)*tangent+.09,z);
+}
+function surfaceNormal(sample,u,v){
+  const du=sample(Math.min(.9999,u+.001),v).sub(sample(Math.max(.0001,u-.001),v));
+  const dv=sample(u,Math.min(.9999,v+.001)).sub(sample(u,Math.max(-.9999,v-.001)));
+  const n=du.cross(dv).normalize();if(n.z<0)n.negate();return n;
+}
+for(let i=0;i<count;i++){const q=Math.random();seed[i]=q;size[i]=.45+Math.random()*.9;
+  normals.set([0,0,1],i*3);detail.set([0,0,q],i*3);
+  if(i<stamenCount){
+    kind[i]=4;
+    const a=i*2.39996323,r=.085*Math.sqrt((i+.5)/stamenCount);
+    const z=1.025+.055*Math.sqrt(Math.max(0,1-r*r/.008))+Math.sin(i*.7)*.008;
+    pos.set([Math.cos(a)*r,Math.sin(a)*r+.09,z],i*3);size[i]=.68+q*.30;
+    detail.set([r/.085,0,q],i*3);
+  }else if(i<stamenCount+receptacleCount){
+    // A recessed pink receptacle closes dark gaps between the inner petals.
+    kind[i]=0;const j=i-stamenCount,a=j*2.39996323,r=.64*Math.sqrt((j+.5)/receptacleCount);
+    const x=Math.cos(a)*r,y=Math.sin(a)*r,z=-.04+.72*(1.-Math.pow(r/1.65,1.45));
+    pos.set([x,y+.09,z],i*3);new THREE.Vector3(x*.5,y*.5,1).normalize().toArray(normals,i*3);
+    detail.set([.38+r*.35,0,.15],i*3);size[i]=1.3;
+  }else if(i<heartCount){
+    kind[i]=0;
+    // Four staggered whorls: 28 distinct long petals, each sampled as a cupped 3D surface.
+    const petalIndex=i-stamenCount-receptacleCount,band=petalBands.find(b=>petalIndex<b.end),layer=band.layer;
+    const local=petalIndex-Math.round(band.start),petals=PETALS_PER_LAYER[layer],petal=local%petals,sampleID=Math.floor(local/petals);
+    // Area-weighted sampling avoids dense bright lines at narrow petal roots.
+    const u=clamp(Math.pow((.5+sampleID*.754877666)%1,.72),.001,.999);
+    const v=(((.5+sampleID*.569840296)%1)*2-1)*.999,sample=(a,b)=>petalSurface(layer,petal,a,b);
+    sample(u,v).toArray(pos,i*3);surfaceNormal(sample,u,v).toArray(normals,i*3);
+    seed[i]=q;detail.set([u,v,layer/3],i*3);size[i]=1.25+Math.random()*.08;
+  }
+  else if(i<heartCount+ringCount){kind[i]=1;const a=Math.random()*Math.PI*2,layer=Math.floor(Math.random()*7),r=1.18+layer*.225+(Math.random()-.5)*.055;seed[i]=layer/7;pos.set([Math.cos(a)*r,Math.sin(a)*r*.77,Math.sin(a)*.12-.08],i*3);size[i]*=.85;}
+  else if(i<heartCount+ringCount+leafCount){kind[i]=3;const local=i-heartCount-ringCount,leaf=local%8,sampleID=Math.floor(local/8),a=leaf*Math.PI*2/8+.22+(leaf%2)*.14,u=petalSampleU((.5+sampleID*.754877666)%1),side=((.5+sampleID*.569840296)%1)*2-1,length=.88+(leaf%3)*.1,width=Math.pow(Math.sin(Math.PI*u),.68)*(.25+(leaf%2)*.04),center=.91,along=center+(u-.16)*length,lateral=side*width,curve=.09*Math.sin(u*Math.PI)*side,x=Math.cos(a)*along-Math.sin(a)*(lateral+curve),y=Math.sin(a)*along+Math.cos(a)*(lateral+curve);pos.set([x,y+.02,-.2-.07*u+.09*Math.cos(side*Math.PI)],i*3);new THREE.Vector3(-Math.sin(a)*side*.65,Math.cos(a)*side*.65,1).normalize().toArray(normals,i*3);detail.set([u,side,leaf/8],i*3);seed[i]=q;size[i]=1.25+Math.random()*.08;}
+  else{kind[i]=2;const x=(Math.random()*2-1)*3.1,z=(Math.random()*2-1)*1.6;pos.set([x,-1.35+z*.28,z-.3],i*3);size[i]*=.65;}
+}
+geometry.setAttribute('position',new THREE.BufferAttribute(pos,3));geometry.setAttribute('aSeed',new THREE.BufferAttribute(seed,1));geometry.setAttribute('aSize',new THREE.BufferAttribute(size,1));geometry.setAttribute('aKind',new THREE.BufferAttribute(kind,1));
+geometry.setAttribute('aSurfaceNormal',new THREE.BufferAttribute(normals,3));geometry.setAttribute('aDetail',new THREE.BufferAttribute(detail,3));
+const U={time:{value:0},pixel:{value:renderer.getPixelRatio()},radial:{value:1},compression:{value:0},turbulence:{value:0},pulse:{value:0},eventAge:{value:-1},eventType:{value:0},eventPower:{value:1},two:{value:0},stretch:{value:0},flowerAngle:{value:0},palm:{value:[V(),V()]},finger:{value:[V(),V()]},velocity:{value:[V(),V()]},fingerVelocity:{value:[V(),V()]},grab:{value:[V(),V()]},enabledWeight:{value:[0,0]},radius:{value:[.7,.7]},pinch:{value:[0,0]},repel:{value:[0,0]},fist:{value:0},heartTarget:{value:V()},fieldCenter:{value:V()},lift:{value:0}};
+// Shared timings keep the GPU return, UI state and re-trigger lock in agreement.
+const EXPLOSION=Object.freeze({burst:.9,swirlStart:.68,swirlFull:1.65,returnStart:3.8,end:6.6});
+U.aspect={value:camera.aspect};U.ceremony={value:0};
+U.silkFade={value:1};
+// A dark, softly backlit stage leaves room for bright, localized highlights.
+const backdrop=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:U,depthTest:false,depthWrite:false,
+vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,.999,1.);}`,
+fragmentShader:`uniform float aspect,time,ceremony;varying vec2 vUv;
+void main(){vec2 p=vUv-.5;p.x*=aspect;float r=length(p);
+float halo=exp(-dot(p,p)*12.);float aura=exp(-pow((r-.30)*8.,2.));
+vec3 color=vec3(.0018,.0013,.0035)+vec3(.030,.004,.014)*halo;
+color+=vec3(.030,.005,.022)*aura*(.45+ceremony*.8);
+float light=exp(-pow((p.x+p.y*.25)*12.,2.))*exp(-abs(p.y)*4.);
+color+=vec3(.006,.002,.008)*light*(.8+.2*sin(time*.35));
+gl_FragColor=vec4(color,1.);}`}));
+backdrop.frustumCulled=false;backdrop.renderOrder=-100;scene.add(backdrop);
+const vertexShader=`
+uniform float time,pixel,radial,compression,turbulence,pulse,eventAge,eventType,eventPower,two,stretch,fist,lift,flowerAngle;
+uniform vec3 palm[2],finger[2],velocity[2],fingerVelocity[2],grab[2],heartTarget,fieldCenter;
+uniform float enabledWeight[2],radius[2],pinch[2],repel[2];
+attribute float aSeed,aSize,aKind;attribute vec3 aSurfaceNormal,aDetail;
+#ifdef TRAIL_PASS
+attribute float aTrail;
+#endif
+varying float vRadius,vEnergy,vDepth,vKind,vSeed,vEvent,vShimmer,vAzimuth,vTrailAge,vStream;varying vec3 vNormal,vDetail,vView;
+vec3 flow(vec3 p){return vec3(cos(p.y)-sin(p.z),cos(p.z)-sin(p.x),cos(p.x)-sin(p.y));}
+void main(){vec3 base=position;float r=length(base);vec3 dir=normalize(base+vec3(.0001));float heart=1.-step(.5,aKind),ring=step(.5,aKind)*(1.-step(1.5,aKind)),terrain=step(1.5,aKind)*(1.-step(2.5,aKind)),leaf=step(2.5,aKind)*(1.-step(3.5,aKind)),stamen=step(3.5,aKind),flowerGroup=heart+leaf+stamen;vKind=aKind;vSeed=aSeed;
+vec3 p=base;vec3 surfaceN=aSurfaceNormal;vDetail=aDetail;vEvent=0.;vTrailAge=0.;vStream=0.;vAzimuth=atan(base.y-.09,base.x);
+vShimmer=pow(.5+.5*sin(vAzimuth*2.5-length(base.xy)*4.5+time*1.8),16.);
+float flutter=heart*pow(aDetail.x,2.)*(.029*sin(time*1.15+aDetail.z*5.+vAzimuth*2.)+.014*sin(time*2.05+vAzimuth*3.)+.007*sin(time*3.7+aDetail.y*8.+aSeed*6.));
+p+=surfaceN*flutter;
+mat2 flowerSpin=mat2(cos(flowerAngle),-sin(flowerAngle),sin(flowerAngle),cos(flowerAngle));
+p.xy=mix(p.xy,flowerSpin*p.xy,flowerGroup);
+surfaceN.xy=mix(surfaceN.xy,flowerSpin*surfaceN.xy,flowerGroup);
+// A gentle oblique view reveals cupped petals, with shared leaf/petal parallax.
+float tilt=.28+.045*sin(time*.30),yaw=.075*sin(time*.24);
+mat2 tiltMatrix=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt));
+mat2 yawMatrix=mat2(cos(yaw),-sin(yaw),sin(yaw),cos(yaw));
+if(flowerGroup>.5){p.yz=tiltMatrix*p.yz;p.xz=yawMatrix*p.xz;surfaceN.yz=tiltMatrix*surfaceN.yz;surfaceN.xz=yawMatrix*surfaceN.xz;}
+p+=surfaceN*heart*.009;
+vNormal=normalMatrix*surfaceN;
+// The rings rotate as one system while the heart stays upright.
+float sharedAngle=time*.16;
+mat2 sharedSpin=mat2(cos(sharedAngle),-sin(sharedAngle),sin(sharedAngle),cos(sharedAngle));
+vec3 sharedP=p;
+sharedP.xy=sharedSpin*sharedP.xy;
+float sharedTilt=.12*sin(time*.16);
+mat2 sharedTiltMatrix=mat2(cos(sharedTilt),-sin(sharedTilt),sin(sharedTilt),cos(sharedTilt));
+sharedP.yz=sharedTiltMatrix*sharedP.yz;
+p=mix(p,sharedP,ring);
+float wave=sin(base.x*2.4+time*.95+base.z*1.5)*.1+sin(base.x*1.3-time*.7-base.z*2.1)*.09;
+p.y+=terrain*(wave+lift*.38*exp(-base.x*base.x*.75));
+p+=terrain*flow(base*2.+time*.25)*(.018+turbulence*.035);
+float beat=sin(time*1.2);
+float ringRadius=length(p.xy);
+float movingWave=sin(ringRadius*11.-time*1.2);
+p.xy+=ring*normalize(p.xy+vec2(.0001))*(.035*movingWave);
+p.z+=ring*.02*movingWave;
+// Heart and every ripple share the same center, scale and heartbeat.
+p*=mix(1.,radial,flowerGroup+ring);
+p.xy*=1.+(flowerGroup+ring)*(.035*beat+.045*pulse);
+p+=(flowerGroup+ring)*heartTarget*fist*.72;
+p+=heart*vec3(0.,beat*.015,0.);
+p+=(flowerGroup+ring)*fieldCenter;
+p+=flow(base*3.+time*.23)*(.003+turbulence*.035)*(flowerGroup+ring);
+float energy=heart*.3+compression*.4+(heart+ring)*(.12+.12*beat+.35*pulse);
+vec3 formationPosition=p;
+if(two>.001){vec3 axis=normalize(palm[1]-palm[0]+vec3(.0001));vec3 q=p-(palm[0]+palm[1])*.5;float along=dot(q,axis);p+=axis*along*stretch*exp(-length(q-axis*along)*1.4)*two;}
+for(int i=0;i<2;i++){vec3 d=p-palm[i];float fall=(1.-smoothstep(0.,radius[i],length(d)))*enabledWeight[i];vec3 n=normalize(d+vec3(.001));p+=n*fall*repel[i]*.4+velocity[i]*fall*.055;
+p+=cross(n,vec3(0,0,1))*fall*min(length(velocity[i]),5.)*.07;p+=grab[i]*fall*pinch[i]*.65;
+vec3 fd=p-finger[i];float f=exp(-dot(fd,fd)/.1)*enabledWeight[i],speed=min(length(fingerVelocity[i]),5.);
+p-=normalize(fd+vec3(.001))*f*.06;p+=fingerVelocity[i]*f*.03;p+=normalize(fd+vec3(.001))*f*sin(length(fd)*24.-time*8.)*(.016+speed*.016);
+vec3 tail=fingerVelocity[i]*.1;float seg=clamp(dot(p-finger[i],-tail)/max(dot(tail,tail),.0001),0.,1.);vec3 td=p-(finger[i]-tail*seg);float wake=exp(-dot(td,td)/.03)*enabledWeight[i]*min(speed,1.);p+=flow(p*8.+time)*wake*.09;energy+=f*.25+wake*.4+fall*speed*.07;}
+float motionAge=eventAge;
+#ifdef TRAIL_PASS
+motionAge=eventAge-aTrail;vTrailAge=aTrail;
+#endif
+if(motionAge>=0.){
+  float t=max(0.,motionAge-aSeed*.13);
+  if(eventType<1.5){
+    float returnOffset=fract(aSeed*19.7)*.42;
+    float settle=1.-smoothstep(${EXPLOSION.returnStart.toFixed(2)}+returnOffset,${EXPLOSION.end.toFixed(2)}-aSeed*.22,motionAge);
+    float swirl=smoothstep(${EXPLOSION.swirlStart.toFixed(2)},${EXPLOSION.swirlFull.toFixed(2)},motionAge);
+    float launch=1.-exp(-t*6.);
+    float hover=mix(1.,.76,smoothstep(${EXPLOSION.burst.toFixed(2)},1.5,motionAge));
+    float strength=clamp(eventPower,.45,1.05);
+    vec3 burst=normalize(dir+flow(base*9.+aSeed*31.)*.62)*launch*hover*strength*(.75+aSeed*.77);
+    float height=clamp((base.y+1.5)/3.,0.,1.);
+    // Neighboring grains share a stream; only a small variation separates them.
+    float phase=vAzimuth+motionAge*(1.15+height*.28)+height*2.4+aSeed*.10;
+    phase+=.55*smoothstep(${EXPLOSION.returnStart.toFixed(2)},${EXPLOSION.end.toFixed(2)},motionAge);
+    float orbit=(.34+height*.25+.085*sin(motionAge*2.1+aSeed*9.))*strength;
+    vec3 spiral=vec3(cos(phase)*orbit,.07+.075*sin(phase*.85+height*2.),sin(phase)*orbit);
+    spiral+=flow(base*2.1+vec3(motionAge*.7,motionAge,0.))*.028;
+    vec3 drift=mix(burst,spiral,swirl*.88);
+    // Motion stays bounded while varied angular speed and staggered return add life.
+    drift*=min(1.,1.5/max(length(drift),.0001));
+    p+=drift*settle;
+    if(heart+stamen>.5){
+      // Four continuous streams form a compact volume, not an expanding cloud.
+      float q=fract(aSeed*37.713),stream=floor(aSeed*4.);
+      float theta=q*6.283185*.92+stream*1.570796+motionAge*(.92+stream*.025);
+      float width=fract(aSeed*173.31)-.5;
+      float vortexRadius=.42+1.25*pow(q,.65)+width*(.11+.13*sin(q*3.141593));
+      vec3 target=vec3(cos(theta)*vortexRadius,(q-.5)*2.38,sin(theta)*vortexRadius*.78+.28);
+      target.y+=width*.11+.04*sin(theta*2.+motionAge);
+      target.x+=.075*sin(target.y*2.+motionAge*.6);
+      if(stamen>.5)target=vec3(base.x*.8,-.05+base.y*.8,.47+sin(theta)*.055);
+      target*=clamp(radial,.6,1.35);target+=fieldCenter+heartTarget*fist*.72;
+      target+=(p-formationPosition-drift*settle)*.6;
+      float streamBlend=swirl*settle*(aSeed>.93?.62:.91);
+      p=mix(p,target,streamBlend);vStream=q;
+    }
+    vEvent=launch*settle;
+    energy+=exp(-motionAge*4.)+vEvent*.48;
+  }else{
+    float collapse=smoothstep(0.,.18,t)*(1.-smoothstep(.3,.9,t));p*=1.-collapse*.87;
+    float shock=max(t-.32,0.);p+=dir*sin(min(shock*5.,3.14159))*exp(-shock*2.5)*.38*eventPower;energy+=collapse*.7;
+  }
+}
+#ifdef ION_PASS
+if(eventType<1.5&&eventAge>=0.){
+  float ionTime=max(0.,eventAge-aSeed*.16);
+  float launch=1.-exp(-ionTime*9.);
+  float charge=1.-smoothstep(1.15,2.4,eventAge);
+  vec3 ray=normalize(dir+flow(base*11.+aSeed*23.)*.72);
+  p+=ray*launch*charge*(.30+aSeed*.65)*clamp(eventPower,.55,1.5);
+}
+#endif
+p+=dir*pulse*(.1+aSeed*.16);vRadius=r;vEnergy=clamp(energy+pulse*.25,0.,1.);vec4 mv=modelViewMatrix*vec4(p,1.);vView=-mv.xyz;vDepth=clamp((-mv.z-2.)/5.,0.,1.);gl_Position=projectionMatrix*mv;float pointScale=mix(7.,mix(10.8,5.5,vEvent),flowerGroup);gl_PointSize=clamp(aSize*pixel*(pointScale/max(.5,-mv.z))*(1.+vEnergy*.12),1.,14.);
+#ifdef TRAIL_PASS
+gl_PointSize=clamp(pixel*(10.-vTrailAge*14.)/max(1.,-mv.z*.6),1.,14.);
+#endif
+#ifdef EDGE_PASS
+gl_PointSize=clamp(pixel*(4.6+vShimmer*2.)/max(1.,-mv.z*.52),1.,9.);
+#endif
+#ifdef DUST_PASS
+// Keep emissive grains fine while the opaque petal splats regain their coverage.
+gl_PointSize=clamp(aSize*pixel*(4.5+vEvent*.5)/max(.5,-mv.z),1.,8.);
+#endif
+#ifdef ION_PASS
+gl_PointSize=clamp(pixel*(11.+aSeed*13.)/max(.8,-mv.z*.48),3.,32.);
+#endif
+#ifdef SILK_GLINT_PASS
+gl_PointSize=clamp(pixel*(5.+vShimmer*6.)/max(1.,-mv.z*.48),1.,14.);
+#endif
+#ifdef SPARKLE_PASS
+vSeed=fract(sin(aSeed*127.1)*43758.5453);
+float flash=pow(.5+.5*sin(time*(1.7+vSeed)+vSeed*317.),14.);
+gl_PointSize=clamp(pixel*(30.+flash*38.)/max(1.,-mv.z*.42),2.,72.);
+#endif
+}`;
+const fragmentShader=`
+uniform float time;varying float vRadius,vEnergy,vDepth,vKind,vSeed,vAzimuth;varying vec3 vDetail;
+void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;float sprite=exp(-d*d*18.)*(1.-smoothstep(.34,.5,d));
+vec3 dark=vec3(.45,.025,.20),barbie=vec3(1.,.13,.54),neon=vec3(1.,.47,.77),pale=vec3(1.,.77,.88);
+float t=clamp(vEnergy+(.5-vRadius)*.26,0.,1.);vec3 color=mix(dark,barbie,smoothstep(0.,.6,t));color=mix(color,neon,smoothstep(.42,1.,t));color=mix(color,pale,smoothstep(.76,1.,t)*.5);if(vKind<.5){color=mix(vec3(.40,.035,.14),vec3(1.,.43,.62),smoothstep(.06,.44,vSeed));color=mix(color,vec3(1.,.85,.86),smoothstep(.42,.86,vSeed));color=mix(color,pale,vEnergy*.14);}
+if(vKind>.5&&vKind<1.5)color=mix(color,neon,.65);if(vKind>1.5&&vKind<2.5)color=mix(color,dark,.25);if(vKind>2.5){vec3 leafDark=vec3(.02,.20,.07),leafMid=vec3(.08,.58,.21),leafLight=vec3(.48,.96,.42);color=mix(leafDark,leafMid,smoothstep(.04,.58,vSeed));color=mix(color,leafLight,smoothstep(.56,1.,vSeed)*.82);color=mix(color,vec3(.72,1.,.61),vEnergy*.46);}
+float comet=pow(.5+.5*cos(vAzimuth*3.-time*.85-vSeed*4.),28.);
+float opacity=sprite*mix(.28,.7,t)*(1.-vDepth*.3);if(vKind>.5&&vKind<1.5){opacity*=.78+comet*1.5;color=mix(color,vec3(1.,.83,.72),comet*.65);}if(vKind>1.5&&vKind<2.5)opacity*=.45;gl_FragColor=vec4(color*(1.+vEnergy*.8),opacity);}`;
+const surfaceFragment=`
+varying float vRadius,vEnergy,vDepth,vKind,vSeed,vShimmer,vEvent;varying vec3 vNormal,vDetail,vView;
+void main(){
+  vec2 uv=gl_PointCoord-.5;float d=length(uv);if(d>.46)discard;
+  // Stable grain-wise dissolve: solid petals give way to soft luminous dust.
+  if(vEvent>0.&&vSeed<smoothstep(.02,.26,vEvent))discard;
+  vec3 n=normalize(vNormal),viewDir=normalize(vView);
+  if(dot(n,viewDir)<0.)n=-n;
+  vec3 light=normalize(vec3(-.65,.85,.78));
+  float diffuse=max(dot(n,light),0.);
+  float rim=pow(1.-max(dot(n,viewDir),0.),2.5);
+  float specular=pow(max(dot(n,normalize(light+viewDir)),0.),28.);
+  float u=vDetail.x,v=vDetail.y,layer=vDetail.z;
+  vec3 color;
+  if(vKind<.5){
+    // Linear-light colors: warm blush/coral inside, ivory and rose-edged outer petals.
+    float ivory=smoothstep(.15,.94,layer);
+    vec3 rose=mix(vec3(.80,.20,.23),vec3(.98,.65,.62),ivory);
+    vec3 silk=mix(vec3(1.,.57,.61),vec3(1.,.88,.85),ivory);
+    color=mix(rose,silk,smoothstep(.03,.84,u)*.94);
+    float roseEdge=smoothstep(.84,1.,u)*(.15+.09*ivory);
+    color=mix(color,vec3(1.,.46,.50),roseEdge);
+    float wrap=clamp((dot(n,light)+.5)/1.5,0.,1.);
+    float ao=mix(.85,1.,smoothstep(.04,.65,u));
+    color*=ao*(.62+.41*wrap);
+    color=mix(color,vec3(.96,.43,.45),pow(abs(v),8.)*.09);
+    float silkVein=1.-.045*pow(.5+.5*sin(v*58.+u*6.),5.);
+    color*=silkVein;
+    color+=vec3(.11,.032,.031)*(1.-wrap);
+    color+=vec3(1.,.90,.84)*(specular*.10+rim*.045);
+  }else if(vKind<3.5){
+    float vein=exp(-abs(v)*55.)+pow(.5+.5*cos(u*60.+abs(v)*12.),18.)*.10;
+    color=mix(vec3(.016,.18,.082),vec3(.075,.43,.17),u);
+    color*=.58+.48*diffuse;color+=vec3(.08,.18,.075)*vein;
+    color+=vec3(.18,.50,.29)*specular*.10;
+  }else{
+    color=mix(vec3(1.,.42,.045),vec3(1.,.83,.32),vSeed)*(.85+.15*diffuse);
+  }
+  // Fine luminous grains on an opaque depth-tested surface; rear petals stay hidden.
+  float grain=.985+.03*vSeed;
+  color*=grain*(1.-.025*smoothstep(.22,.46,d));
+  color+=vec3(1.,.45,.62)*max(vEnergy-.7,0.)*.38;
+  if(vKind<.5)color+=vec3(1.,.70,.64)*vShimmer*(.045+.10*vEvent);
+  if(vKind<.5){
+    // Directional silk shading gives overlapping petals more visible depth.
+    color*=mix(.66,1.07,smoothstep(.12,.94,diffuse));
+    float fold=pow(abs(v),5.)*sin(u*3.141593);
+    color*=1.-fold*.19;
+    color+=vec3(.21,.043,.075)*rim;
+  }
+  gl_FragColor=vec4(color,1.);
+}`;
+const surfaceGeometry=new THREE.BufferGeometry(),dustGeometry=new THREE.BufferGeometry(),fieldGeometry=new THREE.BufferGeometry();
+for(const [name,attribute] of Object.entries(geometry.attributes)){surfaceGeometry.setAttribute(name,attribute);dustGeometry.setAttribute(name,attribute);fieldGeometry.setAttribute(name,attribute);}
+const surfaceIndices=[],dustIndices=[],fieldIndices=[];
+for(let i=0;i<count;i++){
+  if(kind[i]===0||kind[i]>=3){
+    dustIndices.push(i);
+    // Petal grains use a separate luminous pass; opaque points remain for leaves and core.
+    if(i>=stamenCount+receptacleCount&&i<heartCount)continue;
+    surfaceIndices.push(i);
+  }else fieldIndices.push(i);
+}
+// Interleave each type before density reduction so leaves and rings remain present.
+function shuffleIndices(list){for(let i=list.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[list[i],list[j]]=[list[j],list[i]];}return list;}
+surfaceGeometry.setIndex(shuffleIndices(surfaceIndices));fieldGeometry.setIndex(shuffleIndices(fieldIndices));
+dustGeometry.setIndex(shuffleIndices(dustIndices));
+const surfacePoints=new THREE.Points(surfaceGeometry,new THREE.ShaderMaterial({uniforms:U,vertexShader,fragmentShader:surfaceFragment,depthWrite:true,depthTest:true,transparent:false}));
+const fieldPoints=new THREE.Points(fieldGeometry,new THREE.ShaderMaterial({uniforms:U,vertexShader,fragmentShader,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+surfacePoints.frustumCulled=fieldPoints.frustumCulled=false;scene.add(surfacePoints,fieldPoints);
+const dustFragment=`
+uniform float eventAge;varying float vEvent,vSeed,vKind,vEnergy,vDepth,vShimmer,vStream;varying vec3 vDetail;
+void main(){
+  float emission=smoothstep(.02,.26,vEvent);if(emission<.001)discard;
+  vec2 uv=gl_PointCoord-.5;float d=length(uv);if(d>.5)discard;
+  float sprite=exp(-dot(uv,uv)*24.)*(1.-smoothstep(.30,.5,d));
+  float glint=pow(vSeed,18.);
+  vec3 color=mix(vec3(1.,.30,.48),vec3(1.,.83,.70),vDetail.z*.65+glint*.35);
+  if(vKind>2.5&&vKind<3.5)color=vec3(.22,.67,.39);
+  if(vKind>3.5)color=vec3(1.,.69,.24);
+  float streamLight=.76+.46*pow(.5+.5*sin(vStream*18.85-eventAge*2.6),6.);
+  float flash=exp(-pow((eventAge-.42)*2.8,2.));
+  float ionHeat=smoothstep(.12,.34,eventAge)*(1.-smoothstep(1.15,2.25,eventAge));
+  color=mix(color,mix(vec3(1.,.08,.46),vec3(.80,.28,1.),step(.78,vSeed)),ionHeat*.56);
+  color=mix(color,vec3(1.,.94,.82),flash*(.16+glint*.38));
+  float alpha=sprite*emission*(.62+glint*.5)*(1.-vDepth*.25)*streamLight;
+  if(alpha<.002)discard;
+  gl_FragColor=vec4(color*(1.85+glint*1.7+vShimmer*.85+flash*.95),alpha);
+}`;
+const dust=new THREE.Points(dustGeometry,new THREE.ShaderMaterial({uniforms:U,defines:{DUST_PASS:1},vertexShader,fragmentShader:dustFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+dust.frustumCulled=false;dust.visible=false;scene.add(dust);
+// A sparse charged shell separates from the dust during the first two seconds.
+// It shares the GPU deformation, but adds its own fast radial ion impulse.
+const ionGeometry=new THREE.BufferGeometry();
+for(const [name,attribute] of Object.entries(geometry.attributes))ionGeometry.setAttribute(name,attribute);
+const ionIndices=[];
+for(let i=stamenCount+receptacleCount;i<heartCount;i+=mobile?23:20)ionIndices.push(i);
+ionGeometry.setIndex(ionIndices);
+const ionFragment=`
+uniform float eventAge;varying float vSeed,vEvent;
+void main(){
+  float life=smoothstep(.04,.26,eventAge)*(1.-smoothstep(1.15,2.4,eventAge));
+  if(life<.005||vEvent<.005)discard;
+  float a=vSeed*6.283185;mat2 spin=mat2(cos(a),-sin(a),sin(a),cos(a));
+  vec2 uv=spin*(gl_PointCoord-.5);float d=dot(uv,uv);if(d>.25)discard;
+  float halo=exp(-d*15.),core=exp(-d*180.);
+  float rays=(exp(-abs(uv.x)*82.)+exp(-abs(uv.y)*82.))*exp(-d*10.);
+  float charge=.72+.28*sin(eventAge*31.+vSeed*81.);
+  vec3 pink=vec3(1.,.08,.43),violet=vec3(.73,.25,1.);
+  vec3 color=mix(pink,violet,step(.77,vSeed));
+  color=mix(color,vec3(1.,.94,.85),core*.92);
+  float alpha=(halo*.18+core*.68+rays*.16)*life*charge;
+  gl_FragColor=vec4(color*(1.8+core*2.1),min(alpha,.9));
+}`;
+const ions=new THREE.Points(ionGeometry,new THREE.ShaderMaterial({uniforms:U,defines:{ION_PASS:1},vertexShader,fragmentShader:ionFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+ions.frustumCulled=false;ions.visible=false;ions.renderOrder=3;scene.add(ions);
+// One curved 3D silk surface per petal, merged into a single draw call. The
+// existing GPU grains, outlines and burst still provide the particle identity.
+const silkGeometry=new THREE.BufferGeometry(),silkPositions=[],silkNormals=[],silkDetails=[],silkTriangles=[];
+const silkRows=mobile?18:30,silkColumns=mobile?22:32;
+for(let layer=0;layer<4;layer++)for(let petal=0;petal<PETALS_PER_LAYER[layer];petal++){
+  const start=silkPositions.length/3,sample=(u,v)=>petalSurface(layer,petal,u,v);
+  for(let row=0;row<=silkRows;row++)for(let column=0;column<=silkColumns;column++){
+    const u=.002+row/silkRows*.996,v=-.998+column/silkColumns*1.996;
+    const p=sample(u,v),n=surfaceNormal(sample,u,v);
+    silkPositions.push(p.x,p.y,p.z);silkNormals.push(n.x,n.y,n.z);silkDetails.push(u,v,layer/3);
+  }
+  for(let row=0;row<silkRows;row++)for(let column=0;column<silkColumns;column++){
+    const a=start+row*(silkColumns+1)+column,b=a+silkColumns+1;
+    silkTriangles.push(a,b,a+1,b,b+1,a+1);
+  }
+}
+silkGeometry.setAttribute('position',new THREE.Float32BufferAttribute(silkPositions,3));
+silkGeometry.setAttribute('aNormal',new THREE.Float32BufferAttribute(silkNormals,3));
+silkGeometry.setAttribute('aDetail',new THREE.Float32BufferAttribute(silkDetails,3));
+silkGeometry.setIndex(silkTriangles);
+const silkVertex=`
+uniform float time,radial,pulse,turbulence,flowerAngle,two,stretch,fist;
+uniform vec3 palm[2],finger[2],velocity[2],fingerVelocity[2],grab[2],heartTarget,fieldCenter;
+uniform float enabledWeight[2],radius[2],pinch[2],repel[2];
+attribute vec3 aNormal,aDetail;varying vec3 vNormal,vDetail,vView;
+vec3 silkFlow(vec3 p){return vec3(cos(p.y)-sin(p.z),cos(p.z)-sin(p.x),cos(p.x)-sin(p.y));}
+void main(){
+  vec3 p=position,n=aNormal;vDetail=aDetail;
+  mat2 spin=mat2(cos(flowerAngle),-sin(flowerAngle),sin(flowerAngle),cos(flowerAngle));
+  p.xy=spin*p.xy;n.xy=spin*n.xy;
+  float tilt=.28+.045*sin(time*.30),yaw=.075*sin(time*.24);
+  mat2 pitch=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt));
+  mat2 turn=mat2(cos(yaw),-sin(yaw),sin(yaw),cos(yaw));
+  p.yz=pitch*p.yz;n.yz=pitch*n.yz;p.xz=turn*p.xz;n.xz=turn*n.xz;
+  float beat=sin(time*1.2);
+  p*=radial;p.xy*=1.+.035*beat+.045*pulse;
+  p+=heartTarget*fist*.72+fieldCenter;
+  p.y+=beat*.015;
+  p+=silkFlow(position*3.+time*.23)*(.003+turbulence*.035);
+  if(two>.001){vec3 axis=normalize(palm[1]-palm[0]+vec3(.0001));
+    vec3 q=p-(palm[0]+palm[1])*.5;float along=dot(q,axis);
+    p+=axis*along*stretch*exp(-length(q-axis*along)*1.4)*two;}
+  for(int i=0;i<2;i++){
+    vec3 d=p-palm[i],direction=normalize(d+vec3(.001));
+    float fall=(1.-smoothstep(0.,radius[i],length(d)))*enabledWeight[i];
+    p+=direction*fall*repel[i]*.4+velocity[i]*fall*.055;
+    p+=cross(direction,vec3(0.,0.,1.))*fall*min(length(velocity[i]),5.)*.07;
+    p+=grab[i]*fall*pinch[i]*.65;
+    vec3 fd=p-finger[i];float f=exp(-dot(fd,fd)/.1)*enabledWeight[i];
+    float speed=min(length(fingerVelocity[i]),5.);
+    p-=normalize(fd+vec3(.001))*f*.06;
+    p+=fingerVelocity[i]*f*.03;
+    p+=normalize(fd+vec3(.001))*f*sin(length(fd)*24.-time*8.)*(.016+speed*.016);
+  }
+  float flutter=pow(aDetail.x,2.)*(.029*sin(time*1.15+aDetail.z*5.+atan(position.y-.09,position.x)*2.)
+    +.014*sin(time*2.05+atan(position.y-.09,position.x)*3.)+.007*sin(time*3.7+aDetail.y*8.+position.x*6.));
+  p+=n*flutter;
+  vNormal=normalMatrix*n;
+  vec4 mv=modelViewMatrix*vec4(p,1.);vView=-mv.xyz;gl_Position=projectionMatrix*mv;
+}`;
+const silkFragment=`
+uniform float time,silkFade;varying vec3 vNormal,vDetail,vView;
+void main(){
+  if(silkFade<.999){float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+    if(grain>silkFade)discard;}
+  float u=vDetail.x,v=vDetail.y,layer=vDetail.z;
+  vec3 n=normalize(vNormal),viewDir=normalize(vView);
+  if(dot(n,viewDir)<0.)n=-n;
+  vec3 key=normalize(vec3(-.65,.8,.8)),fill=normalize(vec3(.7,-.2,.9));
+  float light=max(dot(n,key),0.),bounce=max(dot(n,fill),0.);
+  float ivory=smoothstep(.12,.94,layer);
+  vec3 rose=mix(vec3(.75,.17,.27),vec3(.98,.56,.58),ivory);
+  vec3 silk=mix(vec3(1.,.54,.58),vec3(1.,.91,.84),ivory);
+  vec3 color=mix(rose,silk,smoothstep(.03,.91,u)*.88);
+  color=mix(color,vec3(1.,.48,.54),smoothstep(.88,1.,u)*.15);
+  float root=.65+.35*smoothstep(.05,.55,u);
+  float hollow=1.-.17*pow(abs(v),3.)*sin(u*3.141593);
+  float fiber=.97+.03*sin(v*86.+u*12.);
+  color*=root*hollow*fiber*(.53+.39*light+.12*bounce);
+  color+=vec3(.13,.032,.055)*pow(1.-max(dot(n,viewDir),0.),2.);
+  float sheen=pow(max(dot(n,normalize(key+viewDir)),0.),55.);
+  color+=vec3(1.,.82,.82)*sheen*.12;
+  float travellingSheen=pow(.5+.5*sin(v*5.5-u*3.2-time*1.45+layer*2.4),18.);
+  color+=vec3(.13,.045,.085)*travellingSheen*smoothstep(.24,.9,u);
+  gl_FragColor=vec4(color,1.);
+}`;
+const silkPetals=new THREE.Mesh(silkGeometry,new THREE.ShaderMaterial({uniforms:U,vertexShader:silkVertex,fragmentShader:silkFragment,side:THREE.DoubleSide,depthTest:true,depthWrite:true}));
+silkPetals.frustumCulled=false;scene.add(silkPetals);
+const silkGrainGeometry=new THREE.BufferGeometry();
+for(const [name,attribute] of Object.entries(geometry.attributes))silkGrainGeometry.setAttribute(name,attribute);
+const silkGrainIndices=[];
+for(let i=stamenCount+receptacleCount;i<heartCount;i++)if(seed[i]>.955)silkGrainIndices.push(i);
+silkGrainGeometry.setIndex(silkGrainIndices);
+const silkGrainFragment=`
+uniform float time;varying float vShimmer,vEvent,vSeed;varying vec3 vDetail;
+void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;
+float flash=pow(.5+.5*sin(time*1.7+vSeed*86.),16.);
+float alpha=exp(-d*d*28.)*(1.-smoothstep(.31,.5,d))*(.11+vShimmer*.58+flash*.22);
+vec3 color=mix(vec3(1.,.38,.58),vec3(1.,.88,.72),vDetail.z*.70+flash*.24);
+gl_FragColor=vec4(color*(1.6+vShimmer*2.+flash),alpha*(1.-vEvent*.35));}`;
+const silkGrains=new THREE.Points(silkGrainGeometry,new THREE.ShaderMaterial({uniforms:U,defines:{SILK_GLINT_PASS:1},vertexShader,fragmentShader:silkGrainFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+silkGrains.frustumCulled=false;silkGrains.renderOrder=2;scene.add(silkGrains);
+// Sparse stars share the particle deformation, so highlights stay attached to petals.
+const sparkleGeometry=new THREE.BufferGeometry();
+for(const [name,attribute] of Object.entries(geometry.attributes))sparkleGeometry.setAttribute(name,attribute);
+const sparkleIndices=[];for(let i=stamenCount;i<heartCount;i++)if(seed[i]>.996)sparkleIndices.push(i);
+sparkleGeometry.setIndex(sparkleIndices);
+const sparkleFragment=`
+uniform float time;varying float vSeed,vEnergy;varying vec3 vDetail;
+void main(){
+  vec2 uv=gl_PointCoord-.5;float d=length(uv);if(d>.5)discard;
+  float flash=pow(.5+.5*sin(time*(1.7+vSeed)+vSeed*317.),14.);
+  float rays=exp(-abs(uv.x)*95.)*pow(max(0.,1.-abs(uv.y)*2.),2.)+exp(-abs(uv.y)*95.)*pow(max(0.,1.-abs(uv.x)*2.),2.);
+  float core=exp(-dot(uv,uv)*700.),halo=exp(-dot(uv,uv)*42.)*.10;
+  float alpha=(rays*.65+core+halo)*flash;if(alpha<.008)discard;
+  vec3 pink=vec3(1.,.54,.84),gold=vec3(1.,.86,.49);
+  vec3 color=mix(pink,gold,step(.62,fract(vSeed*197.)));
+  color=mix(color,vec3(1.,.95,1.),core*.75);
+  gl_FragColor=vec4(color*(1.3+flash*.9),min(alpha,.95));
+}`;
+const sparkles=new THREE.Points(sparkleGeometry,new THREE.ShaderMaterial({uniforms:U,defines:{SPARKLE_PASS:1},vertexShader,fragmentShader:sparkleFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+sparkles.frustumCulled=false;sparkles.renderOrder=2;scene.add(sparkles);
+// Sample the actual cupped petal boundaries, not a flat outline overlay.
+const edgeGeometry=new THREE.BufferGeometry(),edgePositions=[],edgeNormals=[],edgeDetails=[],edgeSeeds=[],edgeSizes=[],edgeKinds=[];
+const edgeSteps=mobile?100:220;
+for(let layer=0;layer<4;layer++)for(let petal=0;petal<PETALS_PER_LAYER[layer];petal++){
+  const sample=(u,v)=>petalSurface(layer,petal,u,v);
+  for(let j=0;j<edgeSteps;j++){
+    const q=j/(edgeSteps-1);let u,v;
+    if(q<.28){u=.025+q/.28*.974;v=-.998;}
+    else if(q<.72){u=.999;v=-.998+(q-.28)/.44*1.996;}
+    else{u=.999-(q-.72)/.28*.974;v=.998;}
+    const n=surfaceNormal(sample,u,v),p=sample(u,v).addScaledVector(n,.007);
+    edgePositions.push(p.x,p.y,p.z);edgeNormals.push(n.x,n.y,n.z);
+    edgeDetails.push(u,v,layer/3);edgeSeeds.push(((petal*.618+q*.37+layer*.13)%1));edgeSizes.push(1);edgeKinds.push(0);
+  }
+}
+for(const [name,values,width] of [['position',edgePositions,3],['aSurfaceNormal',edgeNormals,3],['aDetail',edgeDetails,3],['aSeed',edgeSeeds,1],['aSize',edgeSizes,1],['aKind',edgeKinds,1]])edgeGeometry.setAttribute(name,new THREE.Float32BufferAttribute(values,width));
+const edgeFragment=`
+uniform float time;varying float vEvent,vShimmer,vSeed;varying vec3 vDetail;
+void main(){vec2 uv=gl_PointCoord-.5;float d=length(uv);if(d>.5)discard;
+float flow=pow(.5+.5*cos(vDetail.x*5.+vDetail.y*2.8+vDetail.z*3.-time*1.45),12.);
+float outline=.10+flow*.75+vShimmer*.14;
+float alpha=exp(-d*d*22.)*(1.-smoothstep(.32,.5,d))*outline*(1.-vEvent*.84);
+vec3 color=mix(vec3(1.,.28,.46),vec3(1.,.83,.57),flow*.70);
+gl_FragColor=vec4(color*(2.2+flow*2.4),alpha);}`;
+const petalEdges=new THREE.Points(edgeGeometry,new THREE.ShaderMaterial({uniforms:U,defines:{EDGE_PASS:1},vertexShader,fragmentShader:edgeFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+petalEdges.frustumCulled=false;petalEdges.renderOrder=1;scene.add(petalEdges);
+// Layered inclined orbits pass in front of and behind the blossom in real 3D.
+const orbitCount=mobile?7000:18000,orbitData=new Float32Array(orbitCount*3),orbitGeometry=new THREE.BufferGeometry();
+for(let i=0;i<orbitCount;i++)orbitData.set([(i+.5)/orbitCount,i%3,Math.random()],i*3);
+orbitGeometry.setAttribute('position',new THREE.BufferAttribute(orbitData,3));
+orbitGeometry.setIndex(shuffleIndices(Array.from({length:orbitCount},(_,i)=>i)));
+const orbitVertex=`
+uniform float time,pixel,radial,flowerAngle,fist,ceremony,pulse,eventAge,eventType;uniform vec3 fieldCenter,heartTarget;
+varying float vHead,vTail,vTint,vFade,vShock;
+void main(){
+float strand=position.y,jitter=position.z,angle=position.x*6.283185+time*(.07+strand*.012);
+float shock=eventType<1.5&&eventAge>=0.?exp(-pow((eventAge-.65)*1.45,2.)):0.;
+vShock=shock*step(1.5,strand);
+float radius=1.99+strand*.115+(jitter-.5)*(.026+ceremony*.065);
+radius=mix(radius,.48+eventAge*2.4+(jitter-.5)*.12,vShock);
+float wave=sin(angle*3.+time*.7+strand)*.018;
+vec3 p=vec3(cos(angle)*radius,sin(angle)*radius*.31-.23,-sin(angle)*radius*.69);
+p.y+=wave;float tilt=-.28+strand*.13+.035*sin(time*.25);
+mat2 rotate=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt));p.xy=rotate*p.xy;
+mat2 spin=mat2(cos(flowerAngle),-sin(flowerAngle),sin(flowerAngle),cos(flowerAngle));p.xy=spin*p.xy;
+p*=radial*(1.+.022*sin(time*1.2)+pulse*.045);p+=fieldCenter+heartTarget*fist*.72;
+float arc=fract(position.x-time*(.075+strand*.019)+strand*.31);
+vHead=exp(-pow((arc-.52)*110.,2.));
+vTail=exp(-max(.52-arc,0.)*19.)*step(arc,.52)*smoothstep(.1,.3,arc);
+vTint=jitter;vFade=(.6+ceremony*.4)*(1.+vShock*1.6);
+vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
+gl_PointSize=clamp(pixel*(2.1+vHead*9.+vTail*2.5)/max(1.,-mv.z*.48),1.,14.);
+}`;
+const orbitFragment=`
+varying float vHead,vTail,vTint,vFade,vShock;
+void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;
+float sprite=exp(-d*d*22.)*(1.-smoothstep(.30,.5,d));
+vec3 color=mix(vec3(1.,.12,.37),vec3(1.,.74,.40),vTint*.5+vTail*.45);
+color=mix(color,vec3(1.,.91,.74),vHead*.9+vShock*.55);
+float alpha=sprite*(.14+vTail*.48+vHead*.7)*vFade;
+gl_FragColor=vec4(color*(1.5+vTail*1.4+vHead*2.),alpha);}`;
+const orbits=new THREE.Points(orbitGeometry,new THREE.ShaderMaterial({uniforms:U,vertexShader:orbitVertex,fragmentShader:orbitFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+orbits.frustumCulled=false;orbits.renderOrder=1;scene.add(orbits);
+// Sparse depth-separated fireflies provide parallax around the energy field.
+const moteCount=mobile?280:850,moteData=new Float32Array(moteCount*3),moteGeometry=new THREE.BufferGeometry();
+for(let i=0;i<moteCount;i++)moteData.set([Math.random(),Math.random(),Math.random()],i*3);
+moteGeometry.setAttribute('position',new THREE.BufferAttribute(moteData,3));
+const moteVertex=`
+uniform float time,pixel,ceremony;uniform vec3 fieldCenter;varying float vAlpha,vWarm;
+void main(){float phase=fract(position.y+time*(.006+position.z*.008));
+vec3 p=vec3((position.x-.5)*7.5,(phase-.5)*5.,-2.+position.z*3.5);
+p.x+=sin(time*.22+position.y*30.)*.15;p+=fieldCenter*.18;
+float twinkle=pow(.5+.5*sin(time*(.8+position.x)+position.z*89.),8.);
+vAlpha=sin(phase*3.141593)*(.10+twinkle*.6);vWarm=position.z;
+vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
+gl_PointSize=clamp(pixel*(2.+pow(position.z,8.)*14.+twinkle*3.)/max(1.,-mv.z*.4),1.,20.);
+}`;
+const moteFragment=`
+varying float vAlpha,vWarm;void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;
+vec3 color=mix(vec3(1.,.22,.53),vec3(1.,.77,.48),vWarm);
+gl_FragColor=vec4(color*1.6,exp(-d*d*22.)*(1.-smoothstep(.3,.5,d))*vAlpha);}`;
+const motes=new THREE.Points(moteGeometry,new THREE.ShaderMaterial({uniforms:U,vertexShader:moteVertex,fragmentShader:moteFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+motes.frustumCulled=false;scene.add(motes);
+// A few historical samples of the same GPU motion make fine, fading comet tails.
+// Allocate only once; no per-particle JavaScript work is added to the render loop.
+const trailGeometry=new THREE.BufferGeometry(),trailSources=[],trailLags=[];
+const trailStep=mobile?64:72,trailSamples=7;
+for(let i=stamenCount+receptacleCount;i<heartCount;i+=trailStep){
+  for(let j=0;j<trailSamples;j++){trailSources.push(i);trailLags.push(j*.035);}
+}
+for(const [name,attribute] of Object.entries(geometry.attributes)){
+  const values=new Float32Array(trailSources.length*attribute.itemSize);
+  for(let i=0;i<trailSources.length;i++){
+    for(let c=0;c<attribute.itemSize;c++)values[i*attribute.itemSize+c]=attribute.array[trailSources[i]*attribute.itemSize+c];
+  }
+  trailGeometry.setAttribute(name,new THREE.BufferAttribute(values,attribute.itemSize));
+}
+trailGeometry.setAttribute('aTrail',new THREE.Float32BufferAttribute(trailLags,1));
+const trailFragment=`
+uniform float eventAge;varying float vTrailAge,vEvent,vSeed;
+void main(){
+  vec2 uv=gl_PointCoord-.5;float d=length(uv);if(d>.5)discard;
+  float sprite=exp(-dot(uv,uv)*22.)*(1.-smoothstep(.32,.5,d));
+  float fade=1.-smoothstep(${(EXPLOSION.end-.4).toFixed(2)},${EXPLOSION.end.toFixed(2)},eventAge);
+  float alpha=sprite*vEvent*exp(-vTrailAge*8.)*.20*fade;
+  if(alpha<.003)discard;
+  vec3 color=mix(vec3(1.,.24,.43),vec3(1.,.83,.64),fract(vSeed*31.));
+  gl_FragColor=vec4(color*1.8,alpha);
+}`;
+const trails=new THREE.Points(trailGeometry,new THREE.ShaderMaterial({uniforms:U,defines:{TRAIL_PASS:1},vertexShader,fragmentShader:trailFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+trails.frustumCulled=false;trails.visible=false;trails.renderOrder=1;scene.add(trails);
+// Three slim, rising streams reveal the vortex without enlarging the flower burst.
+const ribbonGeometry=new THREE.BufferGeometry(),ribbonCount=mobile?2200:6800,ribbonData=new Float32Array(ribbonCount*3);
+for(let i=0;i<ribbonCount;i++)ribbonData.set([(i+.5)/ribbonCount,i%3,Math.random()],i*3);
+ribbonGeometry.setAttribute('position',new THREE.BufferAttribute(ribbonData,3));
+ribbonGeometry.setIndex(shuffleIndices(Array.from({length:ribbonCount},(_,i)=>i)));
+const ribbonVertex=`
+uniform float eventAge,pixel,radial,fist;uniform vec3 fieldCenter,heartTarget;
+varying float vGlow,vFade,vTint;
+void main(){
+  float q=fract(position.x+eventAge*.065),strand=position.y,jitter=position.z;
+  float angle=q*6.283185*1.15+strand*2.094395+eventAge*(.88+strand*.07);
+  angle+=(jitter-.5)*.055;
+  float radius=1.25+q*.42+.055*sin(q*13.+eventAge*1.4+strand);
+  radius+=(jitter-.5)*(.065+.055*sin(q*3.141593));
+  vec3 p=vec3(cos(angle)*radius,(q-.5)*2.7,sin(angle)*radius*.78+.40);
+  p.x+=.10*sin(p.y*1.4+eventAge*.55);
+  p*=clamp(radial,.7,1.25);p+=fieldCenter+heartTarget*fist*.72;
+  float appear=smoothstep(.30,1.15,eventAge);
+  float disappear=1.-smoothstep(${EXPLOSION.returnStart.toFixed(2)},${EXPLOSION.end.toFixed(2)},eventAge);
+  vFade=appear*disappear*pow(sin(q*3.141593),.6);
+  vGlow=pow(.5+.5*cos(q*12.56637-eventAge*2.8+strand*1.8),12.);
+  vTint=jitter;
+  vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
+  gl_PointSize=clamp(pixel*(2.2+vGlow*3.)/max(1.,-mv.z*.48),1.,8.);
+}`;
+const ribbonFragment=`
+varying float vGlow,vFade,vTint;
+void main(){
+  float d=length(gl_PointCoord-.5);if(d>.5)discard;
+  float alpha=exp(-d*d*20.)*(1.-smoothstep(.3,.5,d))*vFade*(.38+vGlow*.65);
+  if(alpha<.003)discard;
+  vec3 color=mix(vec3(1.,.24,.47),vec3(1.,.80,.57),vTint*.65+vGlow*.25);
+  gl_FragColor=vec4(color*(2.+vGlow*1.6),alpha);
+}`;
+const ribbons=new THREE.Points(ribbonGeometry,new THREE.ShaderMaterial({uniforms:U,vertexShader:ribbonVertex,fragmentShader:ribbonFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+ribbons.frustumCulled=false;ribbons.visible=false;ribbons.renderOrder=1;scene.add(ribbons);
+const ray=new THREE.Raycaster(), plane=new THREE.Plane(new THREE.Vector3(0,0,1),0);
+function project(x,y,z=0,mirror=true){plane.constant=-z;ray.setFromCamera(new THREE.Vector2((mirror?1-x:x)*2-1,1-y*2),camera);return ray.ray.intersectPlane(plane,V())||V();}
+class Gate{constructor(value='HOVER',duration=90,cooldown=110){Object.assign(this,{value,candidate:value,since:0,changed:-Infinity,duration,cooldown});}update(value,now){if(value!==this.candidate){this.candidate=value;this.since=now;}if(value!==this.value&&now-this.since>=this.duration&&now-this.changed>=this.cooldown){this.value=value;this.changed=now;return true;}return false;}}
+function newHand(label){return{label,lm:null,palm:V(),index:V(),velocity:V(),fingerVelocity:V(),anchor:V(),size:.15,pd:1,pv:0,pinch:0,pinched:false,pinchState:'OPEN',pg:new Gate('OPEN',65,100),gg:new Gate(),seen:0,xy:{x:0,y:0}};}
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
+function angle(a,b,c){return new THREE.Vector3(a.x-b.x,a.y-b.y,a.z-b.z).angleTo(new THREE.Vector3(c.x-b.x,c.y-b.y,c.z-b.z));}
+let pulse=0,hands=[null,null];
+function updateHand(h,raw,now){const fresh=!h.lm||now-h.seen>300,dt=fresh?.04:clamp((now-h.seen)/1000,.015,.15),k=ease(dt,28);
+if(fresh){h.lm=raw.map(p=>({...p}));h.velocity.set(0,0,0);h.fingerVelocity.set(0,0,0);h.pinched=false;h.pg=new Gate('OPEN',65,100);}else h.lm.forEach((p,i)=>{for(const c of ['x','y','z'])p[c]=mix(p[c],raw[i][c],k);});
+const lm=h.lm,p={x:0,y:0,z:0};for(const n of [0,5,9,13,17])for(const c of ['x','y','z'])p[c]+=lm[n][c]/5;
+const size=Math.max(.025,(distance(lm[5],lm[17])+distance(lm[0],lm[9]))*.5);h.size=mix(h.size,size,ease(dt,12));
+const xs=lm.map(p=>p.x),ys=lm.map(p=>p.y),bound=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));const z=clamp((bound-.3)*.8+(h.size-.14)*2-p.z*.5,-.45,.65);
+const palm=project(p.x,p.y,z),index=project(lm[8].x,lm[8].y,z-lm[8].z*.4);if(!fresh){h.velocity.lerp(palm.clone().sub(h.palm).divideScalar(dt).clampLength(0,8),ease(dt,10));h.fingerVelocity.lerp(index.clone().sub(h.index).divideScalar(dt).clampLength(0,10),ease(dt,10));}h.palm.copy(palm);h.index.copy(index);h.xy={x:p.x,y:p.y};
+const previous=h.pd;h.pd=fresh?distance(lm[4],lm[8])/size:mix(h.pd,distance(lm[4],lm[8])/size,ease(dt,18));h.pv=fresh?0:mix(h.pv,(h.pd-previous)/dt,ease(dt,10));const wants=h.pd<(h.pinched?.52:.32);
+if(h.pg.update(wants?'PINCHED':'OPEN',now)){h.pinched=h.pg.value==='PINCHED';if(h.pinched)h.anchor.copy(h.palm);else pulse=Math.max(pulse,clamp(h.pv*.14,.12,.65));}
+h.pinchState=h.pinched?'PINCHED':now-h.pg.changed<150?'RELEASED':h.pd<.7?'PINCHING':'OPEN';h.pinch=mix(h.pinch,h.pinched?1:clamp((.7-h.pd)/.5,0,.7),ease(dt,15));
+const extended=[[8,6,5],[12,10,9],[16,14,13],[20,18,17]].map(([tip,pip,mcp])=>angle(lm[mcp],lm[pip],lm[tip])>2.45&&distance(lm[tip],p)>distance(lm[pip],p)*1.12);let candidate='HOVER';if(extended[0]&&extended[1]&&!extended[2]&&!extended[3]&&distance(lm[8],lm[12])>size*.32)candidate='VICTORY';else if(extended.every(Boolean)&&distance(lm[4],p)>size*.8)candidate='OPEN_PALM';else if(extended.every(x=>!x)&&distance(lm[4],p)<size*1.2)candidate='FIST';else if(extended[0]&&!extended[1]&&!extended[2]&&!extended[3])candidate='POINT';if(h.gg.value==='OPEN_PALM'&&extended.filter(Boolean).length>=3&&candidate==='HOVER')candidate='OPEN_PALM';if(h.gg.value==='VICTORY'&&extended[0]&&extended[1]&&!extended[3]&&candidate==='HOVER')candidate='VICTORY';const old=h.gg.value;if(h.gg.update(candidate,now)&&old==='FIST')pulse=Math.max(pulse,.35);h.seen=now;}
+let tracker=null,stream=null,running=false,starting=false,generation=0,lastInference=0,lastVideo=-1,lastTrack=0,trackingFPS=0,inferenceMs=0,interval=40;
+const video=$('video'),input=document.createElement('canvas');input.width=640;input.height=480;const inputCtx=input.getContext('2d');
+function stop(){generation++;running=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;hands=[null,null];$('stop').hidden=true;$('camera').hidden=false;$('intro').hidden=false;$('status').textContent='摄像头已关闭 · 鼠标备用';}
+$('stop').onclick=stop;
+async function loadTracker(){if(tracker)return tracker;const {FilesetResolver,HandLandmarker}=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs');const files=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm');const options={baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.45,minHandPresenceConfidence:.42,minTrackingConfidence:.42};try{tracker=await HandLandmarker.createFromOptions(files,options);}catch{options.baseOptions.delegate='CPU';tracker=await HandLandmarker.createFromOptions(files,options);}return tracker;}
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function acquireCamera(){
+  // Release any stream left by an interrupted start before asking the driver again.
+  const old=video.srcObject;
+  if(old?.getTracks)old.getTracks().forEach(track=>track.stop());
+  video.srcObject=null;
+  await wait(350);
+  const attempts=[
+    {audio:false,video:{facingMode:{ideal:'user'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:24,max:30}}},
+    {audio:false,video:{facingMode:{ideal:'user'}}},
+    {audio:false,video:true}
+  ];
+  let lastError;
+  for(const constraints of attempts){
+    try{return await navigator.mediaDevices.getUserMedia(constraints);}
+    catch(error){
+      lastError=error;
+      if(error.name==='NotAllowedError'||error.name==='SecurityError'||error.name==='NotFoundError')throw error;
+      await wait(450);
+    }
+  }
+  throw lastError;
+}
+$('camera').onclick=async()=>{
+  if(starting||running)return;
+  starting=true;
+  const token=++generation;
+  $('camera').disabled=true;
+  $('error').hidden=true;
+  try{
+    // Local file URLs are supported by capable browsers. Check the API itself;
+    // never reject file:// or require a development server just for its protocol.
+    if(typeof navigator.mediaDevices?.getUserMedia!=='function')throw Object.assign(new Error('此浏览器窗口未提供摄像头接口，请用独立的 Edge 或 Chrome 直接打开 energy.html'),{name:'CameraUnavailableError'});
+    $('status').textContent='正在初始化摄像头…';
+    const acquired=await acquireCamera();
+    if(token!==generation){acquired.getTracks().forEach(track=>track.stop());return;}
+    stream=acquired;
+    video.srcObject=stream;
+    await video.play();
+    $('stop').hidden=false;
+    $('status').textContent='加载手部识别模型…';
+    await loadTracker();
+    if(token!==generation){acquired.getTracks().forEach(track=>track.stop());return;}
+    running=true;lastVideo=-1;lastTrack=0;pointer.enabledWeight=false;
+    $('camera').hidden=true;$('intro').hidden=true;
+    stream.getVideoTracks()[0].addEventListener('ended',stop,{once:true});
+  }catch(error){
+    if(token!==generation)return;
+    const errorName=error?.name||'Error';
+    const errorMessage=error?.message||'未知错误';
+    stop();
+    const names={
+      NotAllowedError:'摄像头权限被拒绝，请允许此文件使用摄像头，并检查系统摄像头隐私权限',
+      CameraUnavailableError:'此浏览器窗口不提供摄像头接口，请用独立的 Edge 或 Chrome 直接打开此 HTML',
+      SecurityError:'浏览器安全策略阻止摄像头，请用独立的 Edge 或 Chrome 打开此 HTML 并允许摄像头',
+      NotFoundError:'系统没有检测到可用摄像头',
+      OverconstrainedError:'摄像头不支持请求的画面参数',
+      NotReadableError:'摄像头驱动无法读取设备，可能仍被程序占用或驱动尚未释放',
+      AbortError:'摄像头启动被系统中断'
+    };
+    $('status').textContent=`${names[errorName]||'摄像头初始化失败'} [${errorName}] · 鼠标备用可用`;
+    console.error('Camera start failed:',errorName,errorMessage,error);
+  }finally{starting=false;$('camera').disabled=false;}
+};
+function landmarkCenter(lm){let x=0,y=0;for(const n of [0,5,9,13,17]){x+=lm[n].x/5;y+=lm[n].y/5;}return{x,y};}
+function assignDetections(result,now){
+  const detections=result.landmarks.map((lm,i)=>({lm,label:result.handedness[i]?.[0]?.categoryName||`Hand${i}`,center:landmarkCenter(lm)}));
+  if(detections.length===2){
+    // Stable screen-left / screen-right slots prevent MediaPipe handedness flicker from swapping controls.
+    detections.sort((a,b)=>b.center.x-a.center.x);
+    for(let slot=0;slot<2;slot++){
+      if(!hands[slot])hands[slot]=newHand(slot===0?'ScreenLeft':'ScreenRight');
+      updateHand(hands[slot],detections[slot].lm,now);
+    }
+    return;
+  }
+  if(detections.length===1){
+    const detection=detections[0];
+    let slot=-1,best=Infinity;
+    for(let i=0;i<2;i++)if(hands[i]){
+      const cost=Math.hypot(hands[i].xy.x-detection.center.x,hands[i].xy.y-detection.center.y);
+      if(cost<best){best=cost;slot=i;}
+    }
+    if(slot<0||best>.42)slot=detection.center.x>.5?0:1;
+    if(!hands[slot])hands[slot]=newHand(slot===0?'ScreenLeft':'ScreenRight');
+    updateHand(hands[slot],detection.lm,now);
+  }
+}
+function infer(now){if(!running||document.hidden||video.readyState<2||now-lastInference<interval||video.currentTime===lastVideo)return;lastInference=now;lastVideo=video.currentTime;try{inputCtx.drawImage(video,0,0,input.width,input.height);const begin=performance.now(),result=tracker.detectForVideo(input,now);inferenceMs=mix(inferenceMs,performance.now()-begin,.15);if(lastTrack)trackingFPS=mix(trackingFPS,1000/(now-lastTrack),.2);lastTrack=now;assignDetections(result,now);}catch(e){stop();$('status').textContent='推理失败 · 鼠标备用可用';reportError(e.message);}}
+// Pointer fallback uses non-mirrored screen coordinates.
+const pointer={enabledWeight:false,down:false,p:V(),v:V(),anchor:V(),depth:0,time:0};
+function move(e){if(running)return;const now=performance.now(),p=project(e.clientX/innerWidth,e.clientY/innerHeight,pointer.depth,false);if(pointer.enabledWeight)pointer.v.copy(p).sub(pointer.p).divideScalar(Math.max(.016,(now-pointer.time)/1000)).clampLength(0,8);pointer.p.copy(p);pointer.enabledWeight=true;pointer.time=now;}
+$('stage').onpointermove=move;$('stage').onpointerdown=e=>{if(running)return;move(e);pointer.down=true;pointer.anchor.copy(pointer.p);$('stage').setPointerCapture(e.pointerId);};function release(){if(pointer.down)pulse=Math.max(pulse,.3);pointer.down=false;}addEventListener('pointerup',release);addEventListener('pointercancel',release);addEventListener('blur',release);$('stage').addEventListener('wheel',e=>{if(running)return;e.preventDefault();pointer.depth=clamp(pointer.depth-e.deltaY*.002,-.5,.8);pointer.p.copy(project(e.clientX/innerWidth,e.clientY/innerHeight,pointer.depth,false));},{passive:false});
+const twoGate=new Gate(),dual={previous:null,distance:.4,velocity:0,near:-1e6,far:-1e6,out:0,in:0,lastBoth:-1e6};let eventTime=-1e6,eventType=0,eventPower=1;
+function trigger(type,power,now){const cooldown=eventType===1?(EXPLOSION.end+.25)*1000:2200;if(now-eventTime<cooldown)return false;eventTime=now;eventType=type;eventPower=clamp(power,.45,1.7);return true;}
+const bloomPreviewButton=$('bloomPreview');bloomPreviewButton.onclick=()=>trigger(1,1,performance.now());
+let debug=false;$('debugButton').onclick=()=>{$('debug').hidden=!(debug=!debug);};
+const ctx=$('preview').getContext('2d'),edges=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+function debugDraw(hs,state){if(!debug)return;ctx.clearRect(0,0,320,240);if(running){ctx.save();ctx.translate(320,0);ctx.scale(-1,1);ctx.globalAlpha=.5;ctx.drawImage(video,0,0,320,240);ctx.restore();}for(const h of hs){ctx.strokeStyle='#ff5dae';for(const [a,b]of edges){ctx.beginPath();ctx.moveTo((1-h.lm[a].x)*320,h.lm[a].y*240);ctx.lineTo((1-h.lm[b].x)*320,h.lm[b].y*240);ctx.stroke();}ctx.fillStyle='#ffe5f1';for(const p of h.lm){ctx.beginPath();ctx.arc((1-p.x)*320,p.y*240,2.5,0,7);ctx.fill();}}$('stats').textContent=`Gesture: ${state}\nHands: ${hs.length}\nRender: ${fps.toFixed(0)} FPS\nTracking: ${running?trackingFPS.toFixed(0):0} FPS\nInference: ${inferenceMs.toFixed(1)} ms\nParticles: ${visible}\nRadial: ${radial.toFixed(3)}\nEvent: ${eventType} / ${U.eventAge.value.toFixed(2)} s\n`+hs.map(h=>`${h.label}: ${h.pinchState} ${h.pd.toFixed(2)}`).join('\n');}
+let visible=count,stage=0,low=0,adaptTimer=0;
+function adapt(dt){adaptTimer+=dt;low=fps<48?low+dt:0;if(adaptTimer<5||low<3)return;adaptTimer=low=0;
+if(stage===0){renderPixelRatio=Math.min(renderPixelRatio,1);renderer.setPixelRatio(renderPixelRatio);renderer.setSize(innerWidth,innerHeight);composer.setPixelRatio(renderPixelRatio);composer.setSize(innerWidth,innerHeight);U.pixel.value=renderPixelRatio;}
+else if(stage===1){const surfaces=Math.floor(surfaceIndices.length*.86),fields=Math.floor(fieldIndices.length*.55);visible=surfaces+fields;surfaceGeometry.setDrawRange(0,surfaces);fieldGeometry.setDrawRange(0,fields);motes.visible=false;orbitGeometry.setDrawRange(0,Math.floor(orbitCount*.72));ribbonGeometry.setDrawRange(0,Math.floor(ribbonCount*.72));}
+else if(stage===2){input.width=480;input.height=360;}
+else if(stage===3&&inferenceMs>29)interval=50;
+stage=Math.min(4,stage+1);}
+let previous=performance.now(),fps=60,radial=1,radialV=0,flowerAngle=0,flowerSpinVelocity=0,uiTimer=0,frames=0;
+function frame(now){requestAnimationFrame(frame);const elapsed=Math.max(.001,(now-previous)/1000),dt=Math.min(elapsed,.05);previous=now;fps=mix(fps,1/elapsed,.035);infer(now);const hs=running?hands.filter(h=>h&&now-h.seen<1100).sort((a,b)=>a.palm.x-b.palm.x):[],k=ease(dt);let compression=0,turbulence=0,state='NO_HAND';
+for(let i=0;i<2;i++){const h=hs[i],fallback=!running&&i===0&&pointer.enabledWeight,age=h?now-h.seen:Infinity,confidence=h?clamp(1-Math.max(0,age-180)/1200,.28,1):0;U.enabledWeight.value[i]=mix(U.enabledWeight.value[i],h?confidence:fallback?1:0,ease(dt,8));if(h){U.palm.value[i].lerp(h.palm,ease(dt,age<180?28:4));U.finger.value[i].lerp(h.index,ease(dt,age<180?28:4));U.velocity.value[i].lerp(age<180?h.velocity:V(),ease(dt,9));U.fingerVelocity.value[i].lerp(age<180?h.fingerVelocity:V(),ease(dt,9));U.radius.value[i]=mix(U.radius.value[i],clamp(h.size*5,.35,1.5),k);U.pinch.value[i]=mix(U.pinch.value[i],h.pinch,k);U.repel.value[i]=mix(U.repel.value[i],h.gg.value==='OPEN_PALM'?1.35:.08,k);if(h.gg.value==='FIST'){U.heartTarget.value.lerp(h.palm,ease(dt,9));}U.grab.value[i].lerp(h.pinched?h.palm.clone().sub(h.anchor).clampLength(0,1.8):V(),ease(dt,12));compression=Math.max(compression,h.pinch*.62,h.gg.value==='FIST'?.85:0);turbulence=Math.max(turbulence,h.velocity.length()*.2);if(i===0)state=h.pinched?(now-h.pg.changed<150?'PINCH_START':'PINCH_HOLD'):h.pinchState==='RELEASED'?'PINCH_RELEASE':h.gg.value;}else if(fallback){U.palm.value[i].lerp(pointer.p,k);U.finger.value[i].lerp(pointer.p,k);U.velocity.value[i].lerp(pointer.v,k);U.fingerVelocity.value[i].lerp(pointer.v,k);U.radius.value[i]=.8+pointer.depth*.3;U.pinch.value[i]=mix(U.pinch.value[i],pointer.down?1:0,k);U.repel.value[i]=pointer.down?.3:.1;U.grab.value[i].lerp(pointer.down?pointer.p.clone().sub(pointer.anchor):V(),k);compression=pointer.down?.55:0;state=pointer.down?'PINCH_HOLD':'POINTER_FALLBACK';pointer.v.multiplyScalar(Math.exp(-dt*9));}}
+const victoryHands=hs.filter(h=>h.gg.value==='VICTORY'&&now-h.seen<300);let spinCommand=0;for(const h of victoryHands)spinCommand+=h.palm.x>=0?-1:1;spinCommand=clamp(spinCommand,-1,1);flowerSpinVelocity=mix(flowerSpinVelocity,spinCommand*.95,ease(dt,spinCommand?8:3.5));flowerAngle+=flowerSpinVelocity*dt;if(victoryHands.length)state=spinCommand<0?'VICTORY · CLOCKWISE':spinCommand>0?'VICTORY · COUNTERCLOCKWISE':'VICTORY · HOLD';
+let target=1-compression*.62,stretch=0;const two=hs.length===2,freshPair=two&&hs.every(h=>now-h.seen<240);if(two){const center=hs[0].palm.clone().add(hs[1].palm).multiplyScalar(.5);center.y-=.12;center.z=clamp(center.z,-.35,.35);U.fieldCenter.value.lerp(center,ease(dt,12));const d=distance(hs[0].xy,hs[1].xy);dual.distance=mix(dual.distance,d,ease(dt,freshPair?15:2));if(freshPair){if(now-dual.lastBoth>280){dual.previous=dual.distance;dual.velocity=0;}else if(dual.previous!==null)dual.velocity=mix(dual.velocity,(dual.distance-dual.previous)/dt,ease(dt,7));dual.previous=dual.distance;dual.lastBoth=now;}else{dual.velocity*=Math.exp(-dt*12);dual.out=dual.in=0;}target=clamp(.38+dual.distance*2.25,.42,1.85)*(1-compression*.22);compression=Math.max(compression,clamp((.4-dual.distance)*2.3,0,.85));stretch=clamp((dual.distance-.4)*1.3,-.3,.55);turbulence+=Math.max(0,dual.distance-.4);const current=twoGate.value;twoGate.update(dual.distance<(current==='TWO_HAND_COMPRESS'?.4:.34)?'TWO_HAND_COMPRESS':dual.distance>(current==='TWO_HAND_EXPAND'?.45:.52)?'TWO_HAND_EXPAND':'HOVER',now);state=twoGate.value;if(dual.distance<.34)dual.near=now;if(dual.distance>.5)dual.far=now;dual.out=freshPair&&dual.velocity>.75?(dual.out||now):0;dual.in=freshPair&&dual.velocity<-.75?(dual.in||now):0;if(dual.out&&now-dual.out>65&&now-dual.near<1000&&dual.distance>.44)trigger(1,dual.velocity*.9,now);if(dual.in&&now-dual.in>65&&now-dual.far<1000&&dual.distance<.36)trigger(2,-dual.velocity*.65,now);}else{U.fieldCenter.value.lerp(V(),ease(dt,3.5));dual.previous=null;dual.velocity=0;dual.distance=.4;dual.in=dual.out=0;dual.near=dual.far=-1e6;}
+radialV+=((target-radial)*48-radialV*12)*dt;radial+=radialV*dt;pulse*=Math.exp(-dt*3.5);
+const age=(now-eventTime)/1000,eventDuration=eventType===1?EXPLOSION.end:5;
+if(eventType===1&&age<EXPLOSION.end)state=age<EXPLOSION.swirlFull?'EXPLOSION · ION':age<EXPLOSION.returnStart?'EXPLOSION · VORTEX':'EXPLOSION · RETURN';
+else if(eventType===2&&age<1.6)state='IMPLOSION';
+U.fist.value=mix(U.fist.value,hs.some(h=>h.gg.value==='FIST')?1:0,ease(dt,6));U.lift.value=mix(U.lift.value,hs.length?clamp(hs[0].velocity.y*.45,-1,1):0,ease(dt,6));U.time.value=now/1000;U.radial.value=radial;U.flowerAngle.value=flowerAngle;U.compression.value=mix(U.compression.value,compression,k);U.turbulence.value=mix(U.turbulence.value,clamp(turbulence,0,2),k);U.pulse.value=pulse;U.eventAge.value=age<eventDuration?age:-1;U.eventType.value=eventType;U.eventPower.value=eventPower;U.two.value=mix(U.two.value,two?1:0,k);U.stretch.value=mix(U.stretch.value,stretch,k);
+const vortexActive=eventType===1&&age>=0&&age<EXPLOSION.end;
+trails.visible=ribbons.visible=vortexActive;dust.visible=vortexActive;ions.visible=vortexActive&&age<2.4;
+U.silkFade.value=vortexActive?clamp(1-THREE.MathUtils.smoothstep(age,.02,.22)+THREE.MathUtils.smoothstep(age,5.12,6.55),0,1):eventType===2&&age>=0&&age<1.3?1-.78*THREE.MathUtils.smoothstep(age,.02,.20)*(1-THREE.MathUtils.smoothstep(age,.72,1.3)):1;
+const vortexGlow=vortexActive?THREE.MathUtils.smoothstep(age,.3,1.15)*(1-THREE.MathUtils.smoothstep(age,EXPLOSION.returnStart,EXPLOSION.end))*.10:0;
+U.ceremony.value=vortexGlow*10;
+bloomPreviewButton.disabled=age>=0&&age<(eventType===1?EXPLOSION.end+.25:2.2);
+bloom.strength=.42+Math.exp(-Math.pow((age-.38)*3.2,2.))*.54+Math.exp(-age*8)*.23+vortexGlow;
+composer.render();frames++;adapt(dt);uiTimer+=dt;if(uiTimer>.12){uiTimer=0;if(running)$('status').textContent=hs.length?`INTERACTION · ${hs.length} HANDS`:'摄像头已开启 · 等待手部';debugDraw(hs,state);}}
+// Deterministic self-checks do not request camera permission or imitate real tracking.
+$('test').onclick=async()=>{debug=true;$('debug').hidden=false;const lines=[];const check=(name,ok)=>lines.push(`${ok?'PASS':'FAIL'} ${name}`);const gate=new Gate('OPEN',65,100);gate.update('PINCHED',0);gate.update('OPEN',30);check('单帧抖动不触发',gate.value==='OPEN');gate.update('PINCHED',100);gate.update('PINCHED',180);check('持续捏合触发',gate.value==='PINCHED');gate.update('OPEN',190);gate.update('OPEN',220);check('最短时长与冷却',gate.value==='PINCHED');gate.update('OPEN',300);check('持续释放触发',gate.value==='OPEN');check('鼠标左右映射',project(.2,.5,0,false).x<project(.8,.5,0,false).x);check('前置镜像映射',project(.2,.5).x>project(.8,.5).x);check('粒子未使用 Object scale',scene.children[0].scale.equals(new THREE.Vector3(1,1,1)));check('渲染循环已运行',frames>1);check('Shader 编译',renderer.info.programs.every(p=>p.diagnostics?.runnable!==false));trigger(1,1,performance.now());lines.push('爆炸视觉预览已触发；不是摄像头识别测试。');$('tests').textContent=lines.join('\n')+'\n正在验证 MediaPipe 模型加载…';try{await loadTracker();$('tests').textContent=lines.join('\n')+'\nPASS MediaPipe 双手模型初始化\n真实手势识别需开启摄像头实测。';}catch(e){$('tests').textContent=lines.join('\n')+'\nFAIL MediaPipe: '+e.message;}};
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.position.z=Math.max(5.6,4.4/camera.aspect);U.aspect.value=camera.aspect;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);});addEventListener('pagehide',()=>{stop();tracker?.close();tracker=null;});
+window.appReady=true;$('camera').disabled=false;$('status').textContent='就绪 · 摄像头尚未开启 · 鼠标备用';requestAnimationFrame(frame);
+</script></body></html>
